@@ -1,0 +1,5 @@
+# YOLOv8 Toy Sheep Dataset Config
+train: yolo_data/images/train
+val: yolo_data/images/val
+nc: 2
+names: ["BIG", "SMALL"]

@@ -1,0 +1,11 @@
+train: train/images
+val: valid/images
+nc: 1
+names: ["small_toy_sheep"]
+
+roboflow:
+  workspace: sheep-7rm88
+  project: sheepsheep
+  version: 1
+  license: CC BY 4.0
+  url: https://universe.roboflow.com/sheep-7rm88/sheepsheep/dataset/1

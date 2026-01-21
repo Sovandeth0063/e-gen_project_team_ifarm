@@ -1,0 +1,1 @@
+YOLO_MODEL_PATH = os.path.join(BASE_DIR, "models", "yolov8_toy_sheep", "weights", "best.pt")  # Use your trained model

@@ -1,0 +1,55 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.pyc
+*.so
+*.egg
+*.egg-info/
+dist/
+build/
+*.manifest
+*.spec
+
+# Jupyter Notebooks
+.ipynb_checkpoints/
+
+# VS Code
+.vscode/
+
+# Environment
+.env
+.env/
+venv/
+env/
+ENV/
+
+# Data/Models
+*.tflite
+*.pt
+*.keras
+*.pb
+*.h5
+*.ckpt
+*.weights
+*.onnx
+*.log
+*.sqlite3
+*.db
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Misc
+*.bak
+*.tmp
+*.swp
+*.swo
+*.~
+
+# Ignore large asset folders (uncomment if needed)
+# assets/datasets/
+# yolo_data/images/
+# yolo_data/labels/

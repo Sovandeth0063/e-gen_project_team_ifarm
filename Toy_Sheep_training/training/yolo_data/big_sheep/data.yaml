@@ -1,0 +1,11 @@
+train: train/images
+val: valid/images
+nc: 1
+names: ["big_sheep_toy"]
+
+roboflow:
+  workspace: sheep-7rm88
+  project: e-gan
+  version: 2
+  license: CC BY 4.0
+  url: https://universe.roboflow.com/sheep-7rm88/e-gan/dataset/2
