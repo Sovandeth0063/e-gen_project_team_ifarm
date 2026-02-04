@@ -59,19 +59,7 @@ Sort sheep by color using a Raspberry Pi. No coding or electronics skills needed
 1. Put the Pi and breadboard close to the sheep pen gates.
 2. Make sure you can reach the gates with the servo wires.
 
-### 4. Connect the Servos
-
-For each servo motor:
-
-- Red wire → 5V pin on Pi (power)
-- Brown or black wire → GND pin on Pi (ground)
-- Orange or yellow wire:
-  - Servo 1 (big gate): connect to GPIO17 (pin 11)
-  - Servo 2 (small gate): connect to GPIO27 (pin 13)
-
-Use the breadboard to help connect wires if needed. Double-check the colors and pins!
-
-**Tip:** Search "Raspberry Pi 4 pinout" for a picture of the pins.
+###
 
 ### 5. Install the Program
 

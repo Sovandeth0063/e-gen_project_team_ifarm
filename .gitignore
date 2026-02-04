@@ -1,3 +1,43 @@
+# Data, models, and large files
+*.pt
+*.onnx
+*.tflite
+*.h5
+*.ckpt
+*.weights
+*.jpg
+*.jpeg
+*.png
+*.bmp
+*.gif
+*.mp4
+*.MOV
+*.avi
+*.csv
+*.xlsx
+*.zip
+*.tar.gz
+*.pdf
+*.docx
+*.pptx
+*.xls
+*.sav
+*.pkl
+*.npz
+*.npy
+*.cache
+*.log
+
+# Project-specific
+Toy_Sheep_training/training/models/
+Toy_Sheep_training/training/data/
+Toy_Sheep_training/training/yolo_data/images/
+Toy_Sheep_training/training/yolo_data/labels/
+Models/
+assets/datasets/
+assets/images/
+assets/videos/
+assets/masks/
 # Python
 __pycache__/
 *.py[cod]

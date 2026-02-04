@@ -1,67 +1,3 @@
-from datetime import datetime
-# ======================== DATABASE SETUP ========================
-
-import sqlite3
-import os
-from datetime import datetime
-# ======================== DATABASE SETUP ========================
-
-DB_PATH = os.path.join(os.path.dirname(__file__), '..', 'sheep_sorting_data.db')
-
-def init_db():
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute('''
-        CREATE TABLE IF NOT EXISTS sheep_events (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            timestamp TEXT,
-            track_id INTEGER,
-            class_id TEXT,
-            class_name TEXT,
-            bbox_x INTEGER,
-            bbox_y INTEGER,
-            bbox_w INTEGER,
-            bbox_h INTEGER,
-            confidence REAL,
-            center_x INTEGER,
-            center_y INTEGER,
-            door_action TEXT
-        )
-    ''')
-    conn.commit()
-    conn.close()
-
-def log_sheep_event(track_id, class_id, class_name, bbox, confidence, center, door_action):
-    conn = sqlite3.connect(DB_PATH)
-    c = conn.cursor()
-    c.execute('''
-        INSERT INTO sheep_events (
-            timestamp, track_id, class_id, class_name, bbox_x, bbox_y, bbox_w, bbox_h, confidence, center_x, center_y, door_action
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ''', (
-        datetime.now().isoformat(timespec='seconds'),
-        track_id,
-        class_id,
-        class_name,
-        bbox[0], bbox[1], bbox[2], bbox[3],
-        confidence,
-        center[0], center[1],
-        door_action
-    ))
-    conn.commit()
-    conn.close()
-"""
-Sheep Sorting System - Complete with Door Control
-For Raspberry Pi 3B+/4B with 2 servo-controlled doors
-Budget: Under $80
-"""
-
-import numpy as np
-import cv2
-import math
-import time
-from sort import Sort
-
 # ======================== GPIO SETUP (Raspberry Pi) ========================
 
 # Try to import RPi.GPIO, mock it if running on PC for testing
@@ -75,37 +11,32 @@ except ImportError:
     PI_MODE = False
     print("Running on PC - GPIO disabled (simulation mode)")
 
+# ======================== CONSTANTS & IMPORTS ========================
+import time
+import cv2
+import numpy as np
+from ultralytics import YOLO
+from sort import Sort
+import os
 
-# ======================== CONFIGURATION ========================
+# GPIO/Servo pin and timing settings
+SERVO_BIG_DOOR_PIN = 17  # BCM pin for big door servo
+SERVO_SMALL_DOOR_PIN = 27  # BCM pin for small door servo
+SERVO_FREQ = 50  # Hz
+DOOR_OPEN_ANGLE = 90
+DOOR_CLOSED_ANGLE = 0
+DOOR_OPEN_TIME = 3.0  # seconds
 
-# ----- Hardware Pins -----
-SERVO_BIG_DOOR_PIN = 17     # GPIO 17 (Pin 11) - Big sheep door
-SERVO_SMALL_DOOR_PIN = 27   # GPIO 27 (Pin 13) - Small sheep door
-
-# ----- Servo Settings -----
-SERVO_FREQ = 50             # 50Hz for SG90 servo
-DOOR_OPEN_ANGLE = 60        # Angle when door is open
-DOOR_CLOSED_ANGLE = 0       # Angle when door is closed
-DOOR_OPEN_TIME = 3.0        # Seconds to keep door open
-
-# ----- Camera Settings -----
-VIDEO_PATH = 0              # 1 = USB webcam
+# YOLO and camera settings
+BASE_DIR = os.path.dirname(__file__)
+YOLO_MODEL_PATH = os.path.join(BASE_DIR, "..", "Toy_Sheep_training", "training", "models", "yolov8_toy_sheep", "weights", "best.pt")
+VIDEO_PATH = 0  # 0 for webcam, or path to video file
 FRAME_WIDTH = 640
 FRAME_HEIGHT = 480
-PROCESS_EVERY_N_FRAMES = 2
+PROCESS_EVERY_N_FRAMES = 1
 
-
-# ----- Model Settings -----
-import os
-YOLO_MODEL_PATH = os.path.join(os.path.dirname(__file__), "..", "Toy_Sheep_training", "training", "models", "yolov8_toy_sheep", "weights", "best.pt")
-CONFIDENCE_THRESHOLD = 0.3
-
-# ----- Detection Line -----
-LINE_COORDS = [100, 200, 540, 350]
-# [x1, y1, x2, y2]
-
-
-
+# Line for sheep crossing (x1, y1, x2, y2)
+LINE_COORDS = (100, 300, 540, 300)
 # ----- Tracker Settings -----
 TRACKER_MAX_AGE = 20
 TRACKER_MIN_HITS = 3
@@ -113,8 +44,95 @@ TRACKER_IOU_THRESHOLD = 0.3
 
 
 # ======================== DOOR CONTROLLER ========================
-
 class DoorController:
+    """Controls two servo doors for sheep sorting"""
+    def __init__(self):
+        self.big_door_open = False
+        self.small_door_open = False
+        self.big_door_timer = 0
+        self.small_door_timer = 0
+        if PI_MODE:
+            # Setup GPIO for servos
+            GPIO.setup(SERVO_BIG_DOOR_PIN, GPIO.OUT)
+            GPIO.setup(SERVO_SMALL_DOOR_PIN, GPIO.OUT)
+            # Create PWM instances
+            self.servo_big = GPIO.PWM(SERVO_BIG_DOOR_PIN, SERVO_FREQ)
+            self.servo_small = GPIO.PWM(SERVO_SMALL_DOOR_PIN, SERVO_FREQ)
+            # Start with doors closed
+            self.servo_big.start(self._angle_to_duty(DOOR_CLOSED_ANGLE))
+            self.servo_small.start(self._angle_to_duty(DOOR_CLOSED_ANGLE))
+            time.sleep(0.5)  # Wait for servos to move
+            print("Door controller initialized")
+    def _angle_to_duty(self, angle):
+        """Convert angle (0-180) to duty cycle (2-12)"""
+        return 2 + (angle / 18)
+    def open_big_door(self):
+        """Open the big sheep door and close the small door"""
+        if not self.big_door_open:
+            print("🚪 Opening BIG sheep door...")
+            if PI_MODE:
+                self.servo_big.ChangeDutyCycle(self._angle_to_duty(DOOR_OPEN_ANGLE))
+            self.big_door_open = True
+            self.big_door_timer = time.time()
+        # Always close the small door when opening the big door
+        if self.small_door_open:
+            print("🚪 Closing SMALL sheep door (big sheep detected)...")
+            if PI_MODE:
+                self.servo_small.ChangeDutyCycle(self._angle_to_duty(DOOR_CLOSED_ANGLE))
+            self.small_door_open = False
+    def open_small_door(self):
+        """Open the small sheep door only (do not open big door)"""
+        if not self.small_door_open:
+            print("🚪 Opening SMALL sheep door...")
+            if PI_MODE:
+                self.servo_small.ChangeDutyCycle(self._angle_to_duty(DOOR_OPEN_ANGLE))
+            self.small_door_open = True
+            self.small_door_timer = time.time()
+    def update(self):
+        """Check and auto-close doors after timeout"""
+        current_time = time.time()
+        # Auto-close big door
+        if self.big_door_open and (current_time - self.big_door_timer) > DOOR_OPEN_TIME:
+            print("🚪 Closing BIG sheep door...")
+            if PI_MODE:
+                self.servo_big.ChangeDutyCycle(self._angle_to_duty(DOOR_CLOSED_ANGLE))
+            self.big_door_open = False
+        # Auto-close small door
+        if self.small_door_open and (current_time - self.small_door_timer) > DOOR_OPEN_TIME:
+            print("🚪 Closing SMALL sheep door...")
+            if PI_MODE:
+                self.servo_small.ChangeDutyCycle(self._angle_to_duty(DOOR_CLOSED_ANGLE))
+            self.small_door_open = False
+    def cleanup(self):
+        """Cleanup GPIO on exit"""
+        if PI_MODE:
+            self.servo_big.stop()
+            self.servo_small.stop()
+            GPIO.cleanup()
+            print("GPIO cleaned up")
+            if PI_MODE:
+                self.servo_big.ChangeDutyCycle(self._angle_to_duty(DOOR_OPEN_ANGLE))
+            self.big_door_open = True
+            self.big_door_timer = float('inf')  # Prevent auto-close
+
+        def emergency_open_small(self):
+            """Emergency: Open small door and keep it open until manually closed."""
+            print("🚨 EMERGENCY: Forcing SMALL sheep door OPEN!")
+            if PI_MODE:
+                self.servo_small.ChangeDutyCycle(self._angle_to_duty(DOOR_OPEN_ANGLE))
+            self.small_door_open = True
+            self.small_door_timer = float('inf')  # Prevent auto-close
+
+        def emergency_close_all(self):
+            """Emergency: Close both doors immediately."""
+            print("🚨 EMERGENCY: Forcing ALL doors CLOSED!")
+            if PI_MODE:
+                self.servo_big.ChangeDutyCycle(self._angle_to_duty(DOOR_CLOSED_ANGLE))
+                self.servo_small.ChangeDutyCycle(self._angle_to_duty(DOOR_CLOSED_ANGLE))
+            self.big_door_open = False
+            self.small_door_open = False
+            self.big_door_timer = 0
+            self.small_door_timer = 0
     """Controls two servo doors for sheep sorting"""
     
     def __init__(self):
@@ -196,6 +214,8 @@ class DoorController:
 
 # ======================== HELPER FUNCTIONS ========================
 
+
+
 def line_equation(p1, p2):
     x1, y1 = p1
     x2, y2 = p2
@@ -221,31 +241,14 @@ def main():
     print(f"  Small door GPIO: {SERVO_SMALL_DOOR_PIN}")
     print("="*60 + "\n")
     
-    # Initialize database
-    init_db()
     # Initialize door controller
     door_controller = DoorController()
-    
-    # Load YOLO model
-    from ultralytics import YOLO
-    print("Loading YOLO model...")
+    # Load YOLO model (exactly as in test_yolo.py)
+    print(f"Loading YOLOv8 model: {YOLO_MODEL_PATH}")
     model = YOLO(YOLO_MODEL_PATH)
-    
-    CLASS_NAMES = ["person", "bicycle", "car", "motorcycle", "airplane", "bus", 
-                   "train", "truck", "boat", "traffic light", "fire hydrant", 
-                   "stop sign", "parking meter", "bench", "bird", "cat", "dog", 
-                   "horse", "sheep", "cow", "elephant", "bear", "zebra", "giraffe",
-                   "backpack", "umbrella", "handbag", "tie", "suitcase", "frisbee",
-                   "skis", "snowboard", "sports ball", "kite", "baseball bat",
-                   "baseball glove", "skateboard", "surfboard", "tennis racket",
-                   "bottle", "wine glass", "cup", "fork", "knife", "spoon", "bowl",
-                   "banana", "apple", "sandwich", "orange", "broccoli", "carrot",
-                   "hot dog", "pizza", "donut", "cake", "chair", "sofa", 
-                   "potted plant", "bed", "dining table", "toilet", "tvmonitor",
-                   "laptop", "mouse", "remote", "keyboard", "cell phone", 
-                   "microwave", "oven", "toaster", "sink", "refrigerator", "book",
-                   "clock", "vase", "scissors", "teddy bear", "hair drier", 
-                   "toothbrush"]
+    print("YOLOv8 model loaded")
+    CLASS_NAMES = model.names if hasattr(model, 'names') else []
+    print(f"Model classes: {CLASS_NAMES}")
     
     # Setup camera
     print("Initializing camera...")
@@ -268,13 +271,15 @@ def main():
     total_big_sheep = []
     total_small_sheep = []
     sheep_data = {}
+    sheep_size_history = {}  # track_id: area
     
     # Performance
     frame_count = 0
     fps_time = time.time()
     fps = 0
     
-    print("\nControls: 'q' = quit, 'b' = test big door, 's' = test small door")
+    print("\nControls: 'q' = quit, 'b' = open big door, 's' = open small door")
+    print("          'E' = EMERGENCY open BIG, 'e' = EMERGENCY open SMALL, 'c' = EMERGENCY close ALL")
     print("Starting...\n")
     
     try:
@@ -289,18 +294,50 @@ def main():
             
             img = cv2.resize(img, (FRAME_WIDTH, FRAME_HEIGHT))
             
-            # Detection
-            results = model(img, imgsz=320, conf=CONFIDENCE_THRESHOLD, verbose=False)
+            # Detection and bounding box drawing 
+            # Use the same inference as test_yolo.py (no conf, imgsz=FRAME_WIDTH for consistency)
+            results = model(img, imgsz=FRAME_WIDTH, verbose=False)
             detections = np.empty((0, 5))
-            
+            detected_any = False
+            sheep_boxes = []  # (x1, y1, x2, y2, conf, area, class_id)
             for r in results:
-                for box in r.boxes:
+                boxes = r.boxes
+                for box in boxes:
                     x1, y1, x2, y2 = map(int, box.xyxy[0])
                     conf = float(box.conf[0])
                     cls = int(box.cls[0])
-                    
-                    if CLASS_NAMES[cls] == "sheep":
-                        detections = np.vstack((detections, [x1, y1, x2, y2, conf]))
+                    label = CLASS_NAMES[cls] if cls < len(CLASS_NAMES) else str(cls)
+                    color = (0, 255, 0)
+                    area = (x2 - x1) * (y2 - y1)
+                    # Draw all detected boxes and labels (like test_yolo.py)
+                    cv2.rectangle(img, (x1, y1), (x2, y2), color, 2)
+                    cv2.putText(img, f"{label} {conf:.1%}", (x1, y1 - 10),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2)
+                    print(f"Detected: {label} ({conf:.2f}) at [{x1},{y1},{x2},{y2}] area={area}")
+                    # Assign class_id directly from YOLO label
+                    if label.lower() == 'big':
+                        class_id = 'BIG'
+                    elif label.lower() == 'small':
+                        class_id = 'SMALL'
+                    else:
+                        class_id = 'UNKNOWN'
+                    detections = np.vstack((detections, [x1, y1, x2, y2, conf]))
+                    sheep_boxes.append((x1, y1, x2, y2, conf, area, class_id))
+                    detected_any = True
+            if not detected_any:
+                print("No objects detected in this frame.")
+
+            # Determine size threshold for big/small sheep (use median area if >1 sheep, else fixed threshold)
+            # (No longer needed for class assignment, but can keep for reference)
+            size_threshold = None
+            if sheep_boxes:
+                areas = [b[5] for b in sheep_boxes]
+                if len(areas) > 1:
+                    size_threshold = np.median(areas)
+                else:
+                    size_threshold = 0.5 * FRAME_WIDTH * FRAME_HEIGHT / 10  # fallback threshold
+            if not detected_any:
+                print("No objects detected in this frame.")
             
             # Tracking
             results_tracker = tracker.update(detections) if len(detections) > 0 else tracker.update(np.empty((0, 5)))
@@ -308,64 +345,57 @@ def main():
             # Draw line
             cv2.line(img, (limits[0], limits[1]), (limits[2], limits[3]), (0, 0, 255), 3)
             
-            # Process tracked sheep
-            for result in results_tracker:
+            # Process tracked sheep (tracking logic remains, but don't redraw boxes/labels)
+            for idx, result in enumerate(results_tracker):
                 x1, y1, x2, y2, track_id = map(int, result)
                 w, h = x2 - x1, y2 - y1
                 cx, cy = x1 + w // 2, y1 + h // 2
+                # Find the matching detection for this tracker (by IoU or nearest center)
+                matched_class_id = 'UNKNOWN'
+                min_dist = float('inf')
+                for det in sheep_boxes:
+                    dx1, dy1, dx2, dy2, dconf, darea, dclass_id = det
+                    dcx, dcy = dx1 + (dx2 - dx1) // 2, dy1 + (dy2 - dy1) // 2
+                    dist = abs(cx - dcx) + abs(cy - dcy)
+                    if dist < min_dist:
+                        min_dist = dist
+                        matched_class_id = dclass_id
+                class_id = matched_class_id
+                class_name = class_id
+                conf = 1.0  # Not available per track, so set to 1.0
 
-                # Find the matching detection for this track_id
-                matched_class_id = None
-                matched_class_name = None
-                matched_conf = None
-                for r in results:
-                    for box in r.boxes:
-                        bx1, by1, bx2, by2 = map(int, box.xyxy[0])
-                        if abs(bx1-x1)<5 and abs(by1-y1)<5 and abs(bx2-x2)<5 and abs(by2-y2)<5:
-                            matched_class_id = int(box.cls[0])
-                            matched_class_name = model.names[matched_class_id] if hasattr(model, 'names') else str(matched_class_id)
-                            matched_conf = float(box.conf[0])
-                            break
-                    if matched_class_name is not None:
-                        break
-
-                # Draw
-                cv2.rectangle(img, (x1, y1), (x2, y2), (255, 0, 255), 2)
+                # Draw tracking center
                 cv2.circle(img, (cx, cy), 4, (255, 0, 255), -1)
 
-                # Check line crossing
-                current_side = point_on_one_side((cx, cy), A, B, C)
-
+                # Check line crossing (robust for horizontal line)
+                current_side = cy - limits[1]  # limits[1] == limits[3] for horizontal
                 if track_id not in sheep_data:
                     sheep_data[track_id] = {'previous_side': current_side, 'counted': False}
                 else:
                     prev_side = sheep_data[track_id]['previous_side']
-                    if prev_side * current_side < 0 and not sheep_data[track_id]['counted']:
+                    # Check if sheep crossed the line (from one side to the other)
+                    if (prev_side < 0 and current_side >= 0 or prev_side > 0 and current_side <= 0) and not sheep_data[track_id]['counted']:
                         bbox = (x1, y1, w, h)
                         center = (cx, cy)
-                        class_id = matched_class_name.upper() if matched_class_name else 'UNKNOWN'
-                        class_name = class_id
-                        conf = matched_conf if matched_conf is not None else 0.0
                         if class_id == 'BIG':
                             total_big_sheep.append(track_id)
                             door_controller.open_big_door()  # 🚪 Open big door, close small door
                             print(f"🐑 BIG sheep #{track_id} → Opening BIG door, closing SMALL door")
-                            log_sheep_event(track_id, class_id, class_name, bbox, conf, center, 'BIG_DOOR_OPEN')
+                            # log_sheep_event(track_id, class_id, class_name, bbox, conf, center, 'BIG_DOOR_OPEN')
                             cv2.line(img, (limits[0], limits[1]), (limits[2], limits[3]), (0, 255, 0), 3)
                         elif class_id == 'SMALL':
                             total_small_sheep.append(track_id)
                             door_controller.open_small_door()  # 🚪 Open only small door
                             print(f"🐑 SMALL sheep #{track_id} → Opening SMALL door only")
-                            log_sheep_event(track_id, class_id, class_name, bbox, conf, center, 'SMALL_DOOR_OPEN')
+                            # log_sheep_event(track_id, class_id, class_name, bbox, conf, center, 'SMALL_DOOR_OPEN')
                             cv2.line(img, (limits[0], limits[1]), (limits[2], limits[3]), (0, 255, 0), 3)
                         else:
                             print(f"🐑 Unknown sheep class for track {track_id}")
                         sheep_data[track_id]['counted'] = True
                     sheep_data[track_id]['previous_side'] = current_side
 
-                # Label
-                label = class_id if class_id else f"ID:{track_id}"
-                cv2.putText(img, label, (x1, y1-10), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 0), 2)
+                # Optionally, show track ID and class at the center
+                cv2.putText(img, f"ID:{track_id} {class_id}", (cx, cy-10), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 0, 255), 2)
             
             # Update doors (auto-close after timeout)
             door_controller.update()
@@ -390,19 +420,14 @@ def main():
             big_door_status = "OPEN" if door_controller.big_door_open else "CLOSED"
             small_door_status = "OPEN" if door_controller.small_door_open else "CLOSED"
 
-            # Improved vertical spacing to prevent overlap
+            # Top left alignment for door status
             y_start = 22
             y_gap = 22
             x_left = 18
-            x_right = 170
-
-            # Big sheep count and door
-            cv2.putText(img, f"BIG SHEEP: {len(total_big_sheep)}", (x_left, y_start), cv2.FONT_HERSHEY_DUPLEX, 0.65, (0, 255, 0), 1)
-            cv2.putText(img, f"DOOR: {big_door_status}", (x_right, y_start), cv2.FONT_HERSHEY_DUPLEX, 0.65, (0, 255, 0) if big_door_status=="OPEN" else (0, 100, 0), 1)
-
-            # Small sheep count and door
-            cv2.putText(img, f"SMALL SHEEP: {len(total_small_sheep)}", (x_left, y_start + y_gap), cv2.FONT_HERSHEY_DUPLEX, 0.65, (0, 165, 255), 1)
-            cv2.putText(img, f"DOOR: {small_door_status}", (x_right, y_start + y_gap), cv2.FONT_HERSHEY_DUPLEX, 0.65, (0, 165, 255) if small_door_status=="OPEN" else (100, 80, 0), 1)
+            # Big sheep count and door (top left)
+            cv2.putText(img, f"BIG SHEEP: {len(total_big_sheep)} | DOOR: {big_door_status}", (x_left, y_start), cv2.FONT_HERSHEY_DUPLEX, 0.65, (0, 255, 0) if big_door_status=="OPEN" else (0, 100, 0), 1)
+            # Small sheep count and door (below big)
+            cv2.putText(img, f"SMALL SHEEP: {len(total_small_sheep)} | DOOR: {small_door_status}", (x_left, y_start + y_gap), cv2.FONT_HERSHEY_DUPLEX, 0.65, (0, 165, 255) if small_door_status=="OPEN" else (100, 80, 0), 1)
 
             # FPS (top right)
             cv2.putText(img, f"FPS: {fps:.1f}", (FRAME_WIDTH - 110, y_start), cv2.FONT_HERSHEY_DUPLEX, 0.65, (255, 255, 0), 1)
@@ -422,6 +447,12 @@ def main():
                 door_controller.open_big_door()
             elif key == ord('s'):
                 door_controller.open_small_door()
+            elif key == ord('E'):
+                door_controller.emergency_open_big()
+            elif key == ord('e'):
+                door_controller.emergency_open_small()
+            elif key == ord('c'):
+                door_controller.emergency_close_all()
     
     except KeyboardInterrupt:
         print("\nStopped by user")
