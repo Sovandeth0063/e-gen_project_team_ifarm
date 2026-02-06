@@ -8,12 +8,7 @@ Sort sheep by color using a Raspberry Pi. No coding or electronics skills needed
 
 ## What You Need
 
-- Raspberry Pi 4
-- Flash drive
-- 2x MG90s servo motors
-- Jumper wires
 - Breadboard
-- Sheep pen
 
 ---
 
@@ -21,6 +16,8 @@ Sort sheep by color using a Raspberry Pi. No coding or electronics skills needed
 
 1. Pi runs a program.
 2. Camera sees sheep.
+   **Camera Connection:**
+   For the prototype, the camera should be connected to the Raspberry Pi via USB2 or USB3 port.
 3. If sheep is red, big gate opens. If blue, small gate opens.
 4. Sheep walks in.
 

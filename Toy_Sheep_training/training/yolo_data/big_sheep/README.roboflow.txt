@@ -1,8 +1,8 @@
 
-e-gan - v2 2026-01-21 9:37am
+e-gan - v4 version001
 ==============================
 
-This dataset was exported via roboflow.com on January 21, 2026 at 2:37 AM GMT
+This dataset was exported via roboflow.com on January 25, 2026 at 2:46 AM GMT
 
 Roboflow is an end-to-end computer vision platform that helps you
 * collaborate with your team on computer vision projects
@@ -17,13 +17,20 @@ visit https://github.com/roboflow/notebooks
 
 To find over 100k other datasets and pre-trained models, visit https://universe.roboflow.com
 
-The dataset includes 68 images.
-Big_sheep_toy are annotated in YOLOv8 format.
+The dataset includes 176 images.
+Big_sheep_toy are annotated in YOLOv11 format.
 
 The following pre-processing was applied to each image:
 * Auto-orientation of pixel data (with EXIF-orientation stripping)
 * Resize to 640x640 (Stretch)
+* Grayscale (CRT phosphor)
+* Auto-contrast via adaptive equalization
 
-No image augmentation techniques were applied.
+The following augmentation was applied to create 3 versions of each source image:
+* 50% probability of horizontal flip
+* Randomly crop between 0 and 20 percent of the image
+* Random rotation of between -15 and +15 degrees
+* Random shear of between -10° to +10° horizontally and -10° to +10° vertically
+* Random Gaussian blur of between 0 and 2.5 pixels
 
 

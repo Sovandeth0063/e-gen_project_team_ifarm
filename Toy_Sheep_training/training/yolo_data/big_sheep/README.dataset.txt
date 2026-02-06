@@ -1,4 +1,4 @@
-# e-gan > 2026-01-21 9:37am
+# e-gan > version001
 https://universe.roboflow.com/sheep-7rm88/e-gan
 
 Provided by a Roboflow user
