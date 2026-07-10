@@ -1,95 +1,47 @@
-# Data, models, and large files
-*.pt
-*.onnx
-*.tflite
-*.h5
-*.ckpt
-*.weights
-*.jpg
-*.jpeg
-*.png
-*.bmp
-*.gif
-*.mp4
-*.MOV
-*.avi
-*.csv
-*.xlsx
-*.zip
-*.tar.gz
-*.pdf
-*.docx
-*.pptx
-*.xls
-*.sav
-*.pkl
-*.npz
-*.npy
-*.cache
-*.log
-
-# Project-specific
-Toy_Sheep_training/training/models/
-Toy_Sheep_training/training/data/
-Toy_Sheep_training/training/yolo_data/images/
-Toy_Sheep_training/training/yolo_data/labels/
-Models/
-assets/datasets/
-assets/images/
-assets/videos/
-assets/masks/
 # Python
 __pycache__/
 *.py[cod]
-*.pyo
-*.pyd
-*.pyc
 *.so
-*.egg
 *.egg-info/
-dist/
-build/
+*.eggs/
+*.egg
 *.manifest
 *.spec
 
-# Jupyter Notebooks
+# Virtual environments
+env/
+venv/
+ENV/
+env.bak/
+venv.bak/
+
+# IDEs
+.vscode/
+*.code-workspace
+.idea/
+
+# Jupyter
 .ipynb_checkpoints/
 
-# VS Code
-.vscode/
+# Byte-compiled / optimized / DLL files
+*.pyc
+*.pyo
+*.pyd
 
-# Environment
-.env
-.env/
-venv/
-env/
-ENV/
-
-# Data/Models
-*.tflite
-*.pt
-*.keras
-*.pb
-*.h5
-*.ckpt
-*.weights
-*.onnx
+# Logs and databases
+.coverage
+coverage.xml
 *.log
 *.sqlite3
-*.db
 
-# OS
-.DS_Store
+# Dataset and large models
+datasets/
+Models/
+best.pt
+*.onnx
+*.pt
+best.onnx
+
+# OS files
 Thumbs.db
-
-# Misc
-*.bak
-*.tmp
-*.swp
-*.swo
-*.~
-
-# Ignore large asset folders (uncomment if needed)
-# assets/datasets/
-# yolo_data/images/
-# yolo_data/labels/
+desktop.ini

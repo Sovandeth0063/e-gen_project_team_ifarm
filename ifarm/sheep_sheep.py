@@ -23,6 +23,7 @@ try:
 except ImportError:
     ULTRA_AVAILABLE = False
 try:
+    # pyrefly: ignore [missing-import]
     import onnxruntime as ort
     ORT_AVAILABLE = True
 except ImportError:
@@ -30,6 +31,8 @@ except ImportError:
 import numpy as np
 from sort import Sort
 import os
+import sqlite3
+from datetime import datetime
 
 # GPIO/Servo pin and timing settings
 SERVO_BIG_DOOR_PIN = 17  # BCM pin for big door servo
@@ -49,6 +52,8 @@ FRAME_WIDTH = 640
 FRAME_HEIGHT = 480
 PROCESS_EVERY_N_FRAMES = 1
 INPUT_SIZE = 512  # Model input size (YOLOv8 default)
+HEADLESS_MODE = False  # Set to True to disable visual window GUI
+CONFIDENCE_THRESHOLD = 0.35  # Confidence threshold for sheep detections
 
 # Line for sheep crossing (x1, y1, x2, y2)
 LINE_COORDS = (100, 300, 540, 300)
@@ -133,6 +138,14 @@ class DoorController:
             GPIO.cleanup()
             print("GPIO cleaned up")
 
+    def emergency_open_big(self):
+        """Emergency: Open big door and keep it open until manually closed."""
+        print("🚨 EMERGENCY: Forcing BIG sheep door OPEN!")
+        if PI_MODE:
+            self.servo_big.ChangeDutyCycle(self._angle_to_duty(DOOR_OPEN_ANGLE))
+        self.big_door_open = True
+        self.big_door_timer = float('inf')  # Prevent auto-close
+
     def emergency_open_small(self):
         """Emergency: Open small door and keep it open until manually closed."""
         print("🚨 EMERGENCY: Forcing SMALL sheep door OPEN!")
@@ -169,6 +182,58 @@ def line_equation(p1, p2):
 def point_on_one_side(point, A, B, C):
     x, y = point
     return A * x + B * y + C
+
+
+DB_PATH = os.path.join(os.path.dirname(__file__), '..', 'sheep_sorting_data.db')
+
+def init_db():
+    """Initialize database and create tables if they do not exist."""
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        c = conn.cursor()
+        c.execute('''
+            CREATE TABLE IF NOT EXISTS sheep_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp TEXT NOT NULL,
+                track_id INTEGER NOT NULL,
+                class_id TEXT NOT NULL,
+                class_name TEXT NOT NULL,
+                bbox_x INTEGER NOT NULL,
+                bbox_y INTEGER NOT NULL,
+                bbox_w INTEGER NOT NULL,
+                bbox_h INTEGER NOT NULL,
+                confidence REAL NOT NULL,
+                center_x INTEGER NOT NULL,
+                center_y INTEGER NOT NULL,
+                door_action TEXT NOT NULL
+            )
+        ''')
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        print(f"Error initializing database: {e}")
+
+def log_sheep_event(track_id, class_id, class_name, bbox, confidence, center, door_action):
+    """Log a sheep detection event to the SQLite database."""
+    try:
+        init_db()  # Ensure database and table are created
+        conn = sqlite3.connect(DB_PATH)
+        c = conn.cursor()
+        timestamp = datetime.now().isoformat()
+        x, y, w, h = bbox
+        cx, cy = center
+        c.execute('''
+            INSERT INTO sheep_events (
+                timestamp, track_id, class_id, class_name, 
+                bbox_x, bbox_y, bbox_w, bbox_h, 
+                confidence, center_x, center_y, door_action
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ''', (timestamp, track_id, class_id, class_name, x, y, w, h, confidence, cx, cy, door_action))
+        conn.commit()
+        conn.close()
+        print(f"Logged event to database: Track {track_id} ({class_id}) -> {door_action}")
+    except Exception as e:
+        print(f"Error logging to database: {e}")
 
 
 # ======================== MAIN SYSTEM ========================
@@ -302,48 +367,66 @@ def main():
                 img_in = np.transpose(img_in, (2, 0, 1))[np.newaxis, ...]
                 ort_inputs = {ort_session.get_inputs()[0].name: img_in}
                 outputs = ort_session.run(None, ort_inputs)
-                # Print detected class names for debugging
+                
+                # YOLOv8 ONNX output shape is [1, 6, 5376] (cx, cy, w, h, class_0, class_1)
+                predictions = np.squeeze(outputs[0]).T  # Shape [5376, 6]
+                
+                boxes_list = []
+                confidences_list = []
+                class_ids_list = []
                 detected_class_names = set()
-                # YOLOv8 ONNX output: [num_detections, 85] (x, y, w, h, conf, class scores...)
-                for det in outputs[0]:
-                    if det.shape[0] < 6:
-                        continue  # skip malformed rows
-                    class_scores = det[5:]
-                    if class_scores.size == 0 or not np.isfinite(class_scores).all():
-                        continue
+                
+                for pred in predictions:
+                    class_scores = pred[4:]
                     class_id = int(np.argmax(class_scores))
-                    # Defensive: skip if class_id is out of bounds or class_scores is not expected shape
-                    if class_id < 0 or class_id >= class_scores.size or class_scores.size > 1000:
-                        continue
-                    try:
-                        conf = float(det[4]) * float(class_scores[class_id])
-                    except Exception:
-                        continue
-                    if not np.isfinite(conf):
-                        continue
-                    if conf > 0.1:  # Lowered threshold for debugging
-                        cx, cy, w, h = det[0:4]
-                        x1 = int((cx - w/2) * FRAME_WIDTH / INPUT_SIZE)
-                        y1 = int((cy - h/2) * FRAME_HEIGHT / INPUT_SIZE)
-                        x2 = int((cx + w/2) * FRAME_WIDTH / INPUT_SIZE)
-                        y2 = int((cy + h/2) * FRAME_HEIGHT / INPUT_SIZE)
-                        area = (x2 - x1) * (y2 - y1)
+                    conf = float(class_scores[class_id])
+                    
+                    if conf > CONFIDENCE_THRESHOLD:
+                        cx, cy, w, h = pred[0:4]
+                        x1 = cx - w / 2
+                        y1 = cy - h / 2
+                        boxes_list.append([float(x1), float(y1), float(w), float(h)])
+                        confidences_list.append(conf)
+                        class_ids_list.append(class_id)
+                
+                # Apply Non-Maximum Suppression (NMS) to clear overlapping boxes
+                indices = cv2.dnn.NMSBoxes(boxes_list, confidences_list, CONFIDENCE_THRESHOLD, 0.45)
+                
+                if len(indices) > 0:
+                    indices = np.array(indices).flatten()
+                    for idx in indices:
+                        box = boxes_list[idx]
+                        conf = confidences_list[idx]
+                        class_id = class_ids_list[idx]
+                        
+                        x1 = int(box[0] * FRAME_WIDTH / INPUT_SIZE)
+                        y1 = int(box[1] * FRAME_HEIGHT / INPUT_SIZE)
+                        w_scaled = int(box[2] * FRAME_WIDTH / INPUT_SIZE)
+                        h_scaled = int(box[3] * FRAME_HEIGHT / INPUT_SIZE)
+                        x2 = x1 + w_scaled
+                        y2 = y1 + h_scaled
+                        area = w_scaled * h_scaled
+                        
                         label = CLASS_NAMES[class_id] if class_id < len(CLASS_NAMES) else str(class_id)
                         detected_class_names.add(label)
+                        
                         color = (0, 255, 0)
                         cv2.rectangle(img_disp, (x1, y1), (x2, y2), color, 2)
                         cv2.putText(img_disp, f"{label} {conf:.1%}", (x1, y1 - 10),
                                     cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2)
                         print(f"Detected: {label} ({conf:.2f}) at [{x1},{y1},{x2},{y2}] area={area}")
+                        
                         if label.lower() == 'big':
                             logic_class_id = 'BIG'
                         elif label.lower() == 'small':
                             logic_class_id = 'SMALL'
                         else:
                             logic_class_id = 'UNKNOWN'
+                            
                         detections = np.vstack((detections, [x1, y1, x2, y2, conf]))
                         sheep_boxes.append((x1, y1, x2, y2, conf, area, logic_class_id))
                         detected_any = True
+                        
                 if detected_class_names:
                     print(f"ONNX detected class names in this frame: {detected_class_names}")
                 if not detected_any:
@@ -407,13 +490,13 @@ def main():
                             total_big_sheep.append(track_id)
                             door_controller.open_big_door()  # 🚪 Open big door, close small door
                             print(f"🐑 BIG sheep #{track_id} → Opening BIG door, closing SMALL door")
-                            # log_sheep_event(track_id, class_id, class_name, bbox, conf, center, 'BIG_DOOR_OPEN')
+                            log_sheep_event(track_id, class_id, class_name, bbox, conf, center, 'BIG_DOOR_OPEN')
                             cv2.line(img_disp, (limits[0], limits[1]), (limits[2], limits[3]), (0, 255, 0), 3)
                         elif class_id == 'SMALL':
                             total_small_sheep.append(track_id)
                             door_controller.open_small_door()  # 🚪 Open only small door
                             print(f"🐑 SMALL sheep #{track_id} → Opening SMALL door only")
-                            # log_sheep_event(track_id, class_id, class_name, bbox, conf, center, 'SMALL_DOOR_OPEN')
+                            log_sheep_event(track_id, class_id, class_name, bbox, conf, center, 'SMALL_DOOR_OPEN')
                             cv2.line(img_disp, (limits[0], limits[1]), (limits[2], limits[3]), (0, 255, 0), 3)
                         else:
                             print(f"🐑 Unknown sheep class for track {track_id}")
@@ -463,36 +546,39 @@ def main():
             cv2.rectangle(img_disp, (0, FRAME_HEIGHT-bottom_panel_height), (FRAME_WIDTH, FRAME_HEIGHT), (40, 40, 40), -1)
             cv2.putText(img_disp, "Press 'q' to quit | 'b' = open big | 's' = open small | 'n' = close big | 'm' = close small", (16, FRAME_HEIGHT-8), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (180, 180, 180), 1)
 
-            # Show (disabled for headless/server mode)
-            # cv2.imshow("Sheep Sorter", img_disp)
-            # key = cv2.waitKey(1) & 0xFF
-            # if key == ord('q'):
-            #     break
-            # elif key == ord('b'):
-            #     door_controller.open_big_door()
-            # elif key == ord('s'):
-            #     door_controller.open_small_door()
-            # elif key == ord('n'):
-            #     # Manual close big door
-            #     if door_controller.big_door_open:
-            #         print("Manually closing BIG sheep door...")
-            #         if PI_MODE:
-            #             door_controller.servo_big.ChangeDutyCycle(door_controller._angle_to_duty(DOOR_CLOSED_ANGLE))
-            #         door_controller.big_door_open = False
-            # elif key == ord('m'):
-            #     # Manual close small door
-            #     if door_controller.small_door_open:
-            #         print("Manually closing SMALL sheep door...")
-            #         if PI_MODE:
-            #             door_controller.servo_small.ChangeDutyCycle(door_controller._angle_to_duty(DOOR_CLOSED_ANGLE))
-            #         door_controller.small_door_open = False
-            # elif key == ord('E'):
-            #     door_controller.emergency_open_big()
-            # elif key == ord('e'):
-            #     door_controller.emergency_open_small()
-            # elif key == ord('c'):
-            #     door_controller.emergency_close_all()
-            # For headless mode, you may want to save frames or just process without display.
+            # Show and handle keys based on HEADLESS_MODE
+            if not HEADLESS_MODE:
+                cv2.imshow("Sheep Sorter", img_disp)
+                key = cv2.waitKey(1) & 0xFF
+                if key == ord('q'):
+                    break
+                elif key == ord('b'):
+                    door_controller.open_big_door()
+                elif key == ord('s'):
+                    door_controller.open_small_door()
+                elif key == ord('n'):
+                    # Manual close big door
+                    if door_controller.big_door_open:
+                        print("Manually closing BIG sheep door...")
+                        if PI_MODE:
+                            door_controller.servo_big.ChangeDutyCycle(door_controller._angle_to_duty(DOOR_CLOSED_ANGLE))
+                        door_controller.big_door_open = False
+                elif key == ord('m'):
+                    # Manual close small door
+                    if door_controller.small_door_open:
+                        print("Manually closing SMALL sheep door...")
+                        if PI_MODE:
+                            door_controller.servo_small.ChangeDutyCycle(door_controller._angle_to_duty(DOOR_CLOSED_ANGLE))
+                        door_controller.small_door_open = False
+                elif key == ord('E'):
+                    door_controller.emergency_open_big()
+                elif key == ord('e'):
+                    door_controller.emergency_open_small()
+                elif key == ord('c'):
+                    door_controller.emergency_close_all()
+            else:
+                # Headless Mode: sleep slightly to save CPU cycles
+                time.sleep(0.01)
     
     except KeyboardInterrupt:
         print("\nStopped by user")

@@ -18,6 +18,8 @@ import numpy as np
 from ultralytics import YOLO
 from sort import Sort
 import os
+import sqlite3
+from datetime import datetime
 
 # GPIO/Servo pin and timing settings
 SERVO_BIG_DOOR_PIN = 17  # BCM pin for big door servo
@@ -63,9 +65,11 @@ class DoorController:
             self.servo_small.start(self._angle_to_duty(DOOR_CLOSED_ANGLE))
             time.sleep(0.5)  # Wait for servos to move
             print("Door controller initialized")
+
     def _angle_to_duty(self, angle):
         """Convert angle (0-180) to duty cycle (2-12)"""
         return 2 + (angle / 18)
+
     def open_big_door(self):
         """Open the big sheep door and close the small door"""
         if not self.big_door_open:
@@ -80,6 +84,7 @@ class DoorController:
             if PI_MODE:
                 self.servo_small.ChangeDutyCycle(self._angle_to_duty(DOOR_CLOSED_ANGLE))
             self.small_door_open = False
+
     def open_small_door(self):
         """Open the small sheep door only (do not open big door)"""
         if not self.small_door_open:
@@ -88,6 +93,7 @@ class DoorController:
                 self.servo_small.ChangeDutyCycle(self._angle_to_duty(DOOR_OPEN_ANGLE))
             self.small_door_open = True
             self.small_door_timer = time.time()
+
     def update(self):
         """Check and auto-close doors after timeout"""
         current_time = time.time()
@@ -103,6 +109,7 @@ class DoorController:
             if PI_MODE:
                 self.servo_small.ChangeDutyCycle(self._angle_to_duty(DOOR_CLOSED_ANGLE))
             self.small_door_open = False
+
     def cleanup(self):
         """Cleanup GPIO on exit"""
         if PI_MODE:
@@ -110,106 +117,33 @@ class DoorController:
             self.servo_small.stop()
             GPIO.cleanup()
             print("GPIO cleaned up")
-            if PI_MODE:
-                self.servo_big.ChangeDutyCycle(self._angle_to_duty(DOOR_OPEN_ANGLE))
-            self.big_door_open = True
-            self.big_door_timer = float('inf')  # Prevent auto-close
 
-        def emergency_open_small(self):
-            """Emergency: Open small door and keep it open until manually closed."""
-            print("🚨 EMERGENCY: Forcing SMALL sheep door OPEN!")
-            if PI_MODE:
-                self.servo_small.ChangeDutyCycle(self._angle_to_duty(DOOR_OPEN_ANGLE))
-            self.small_door_open = True
-            self.small_door_timer = float('inf')  # Prevent auto-close
+    def emergency_open_big(self):
+        """Emergency: Open big door and keep it open until manually closed."""
+        print("🚨 EMERGENCY: Forcing BIG sheep door OPEN!")
+        if PI_MODE:
+            self.servo_big.ChangeDutyCycle(self._angle_to_duty(DOOR_OPEN_ANGLE))
+        self.big_door_open = True
+        self.big_door_timer = float('inf')  # Prevent auto-close
 
-        def emergency_close_all(self):
-            """Emergency: Close both doors immediately."""
-            print("🚨 EMERGENCY: Forcing ALL doors CLOSED!")
-            if PI_MODE:
-                self.servo_big.ChangeDutyCycle(self._angle_to_duty(DOOR_CLOSED_ANGLE))
-                self.servo_small.ChangeDutyCycle(self._angle_to_duty(DOOR_CLOSED_ANGLE))
-            self.big_door_open = False
-            self.small_door_open = False
-            self.big_door_timer = 0
-            self.small_door_timer = 0
-    """Controls two servo doors for sheep sorting"""
-    
-    def __init__(self):
+    def emergency_open_small(self):
+        """Emergency: Open small door and keep it open until manually closed."""
+        print("🚨 EMERGENCY: Forcing SMALL sheep door OPEN!")
+        if PI_MODE:
+            self.servo_small.ChangeDutyCycle(self._angle_to_duty(DOOR_OPEN_ANGLE))
+        self.small_door_open = True
+        self.small_door_timer = float('inf')  # Prevent auto-close
+
+    def emergency_close_all(self):
+        """Emergency: Close both doors immediately."""
+        print("🚨 EMERGENCY: Forcing ALL doors CLOSED!")
+        if PI_MODE:
+            self.servo_big.ChangeDutyCycle(self._angle_to_duty(DOOR_CLOSED_ANGLE))
+            self.servo_small.ChangeDutyCycle(self._angle_to_duty(DOOR_CLOSED_ANGLE))
         self.big_door_open = False
         self.small_door_open = False
         self.big_door_timer = 0
         self.small_door_timer = 0
-        
-        if PI_MODE:
-            # Setup GPIO for servos
-            GPIO.setup(SERVO_BIG_DOOR_PIN, GPIO.OUT)
-            GPIO.setup(SERVO_SMALL_DOOR_PIN, GPIO.OUT)
-            
-            # Create PWM instances
-            self.servo_big = GPIO.PWM(SERVO_BIG_DOOR_PIN, SERVO_FREQ)
-            self.servo_small = GPIO.PWM(SERVO_SMALL_DOOR_PIN, SERVO_FREQ)
-            
-            # Start with doors closed
-            self.servo_big.start(self._angle_to_duty(DOOR_CLOSED_ANGLE))
-            self.servo_small.start(self._angle_to_duty(DOOR_CLOSED_ANGLE))
-            
-            time.sleep(0.5)  # Wait for servos to move
-            print("Door controller initialized")
-    
-    def _angle_to_duty(self, angle):
-        """Convert angle (0-180) to duty cycle (2-12)"""
-        return 2 + (angle / 18)
-    
-    def open_big_door(self):
-        """Open the big sheep door and close the small door"""
-        if not self.big_door_open:
-            print("🚪 Opening BIG sheep door...")
-            if PI_MODE:
-                self.servo_big.ChangeDutyCycle(self._angle_to_duty(DOOR_OPEN_ANGLE))
-            self.big_door_open = True
-            self.big_door_timer = time.time()
-        # Always close the small door when opening the big door
-        if self.small_door_open:
-            print("🚪 Closing SMALL sheep door (big sheep detected)...")
-            if PI_MODE:
-                self.servo_small.ChangeDutyCycle(self._angle_to_duty(DOOR_CLOSED_ANGLE))
-            self.small_door_open = False
-    
-    def open_small_door(self):
-        """Open the small sheep door only (do not open big door)"""
-        if not self.small_door_open:
-            print("🚪 Opening SMALL sheep door...")
-            if PI_MODE:
-                self.servo_small.ChangeDutyCycle(self._angle_to_duty(DOOR_OPEN_ANGLE))
-            self.small_door_open = True
-            self.small_door_timer = time.time()
-    
-    def update(self):
-        """Check and auto-close doors after timeout"""
-        current_time = time.time()
-        
-        # Auto-close big door
-        if self.big_door_open and (current_time - self.big_door_timer) > DOOR_OPEN_TIME:
-            print("🚪 Closing BIG sheep door...")
-            if PI_MODE:
-                self.servo_big.ChangeDutyCycle(self._angle_to_duty(DOOR_CLOSED_ANGLE))
-            self.big_door_open = False
-        
-        # Auto-close small door
-        if self.small_door_open and (current_time - self.small_door_timer) > DOOR_OPEN_TIME:
-            print("🚪 Closing SMALL sheep door...")
-            if PI_MODE:
-                self.servo_small.ChangeDutyCycle(self._angle_to_duty(DOOR_CLOSED_ANGLE))
-            self.small_door_open = False
-    
-    def cleanup(self):
-        """Cleanup GPIO on exit"""
-        if PI_MODE:
-            self.servo_big.stop()
-            self.servo_small.stop()
-            GPIO.cleanup()
-            print("GPIO cleaned up")
 
 
 # ======================== HELPER FUNCTIONS ========================
@@ -228,6 +162,58 @@ def line_equation(p1, p2):
 def point_on_one_side(point, A, B, C):
     x, y = point
     return A * x + B * y + C
+
+
+DB_PATH = os.path.join(os.path.dirname(__file__), '..', 'sheep_sorting_data.db')
+
+def init_db():
+    """Initialize database and create tables if they do not exist."""
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        c = conn.cursor()
+        c.execute('''
+            CREATE TABLE IF NOT EXISTS sheep_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp TEXT NOT NULL,
+                track_id INTEGER NOT NULL,
+                class_id TEXT NOT NULL,
+                class_name TEXT NOT NULL,
+                bbox_x INTEGER NOT NULL,
+                bbox_y INTEGER NOT NULL,
+                bbox_w INTEGER NOT NULL,
+                bbox_h INTEGER NOT NULL,
+                confidence REAL NOT NULL,
+                center_x INTEGER NOT NULL,
+                center_y INTEGER NOT NULL,
+                door_action TEXT NOT NULL
+            )
+        ''')
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        print(f"Error initializing database: {e}")
+
+def log_sheep_event(track_id, class_id, class_name, bbox, confidence, center, door_action):
+    """Log a sheep detection event to the SQLite database."""
+    try:
+        init_db()  # Ensure database and table are created
+        conn = sqlite3.connect(DB_PATH)
+        c = conn.cursor()
+        timestamp = datetime.now().isoformat()
+        x, y, w, h = bbox
+        cx, cy = center
+        c.execute('''
+            INSERT INTO sheep_events (
+                timestamp, track_id, class_id, class_name, 
+                bbox_x, bbox_y, bbox_w, bbox_h, 
+                confidence, center_x, center_y, door_action
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ''', (timestamp, track_id, class_id, class_name, x, y, w, h, confidence, cx, cy, door_action))
+        conn.commit()
+        conn.close()
+        print(f"Logged event to database: Track {track_id} ({class_id}) -> {door_action}")
+    except Exception as e:
+        print(f"Error logging to database: {e}")
 
 
 # ======================== MAIN SYSTEM ========================
@@ -381,13 +367,13 @@ def main():
                             total_big_sheep.append(track_id)
                             door_controller.open_big_door()  # 🚪 Open big door, close small door
                             print(f"🐑 BIG sheep #{track_id} → Opening BIG door, closing SMALL door")
-                            # log_sheep_event(track_id, class_id, class_name, bbox, conf, center, 'BIG_DOOR_OPEN')
+                            log_sheep_event(track_id, class_id, class_name, bbox, conf, center, 'BIG_DOOR_OPEN')
                             cv2.line(img, (limits[0], limits[1]), (limits[2], limits[3]), (0, 255, 0), 3)
                         elif class_id == 'SMALL':
                             total_small_sheep.append(track_id)
                             door_controller.open_small_door()  # 🚪 Open only small door
                             print(f"🐑 SMALL sheep #{track_id} → Opening SMALL door only")
-                            # log_sheep_event(track_id, class_id, class_name, bbox, conf, center, 'SMALL_DOOR_OPEN')
+                            log_sheep_event(track_id, class_id, class_name, bbox, conf, center, 'SMALL_DOOR_OPEN')
                             cv2.line(img, (limits[0], limits[1]), (limits[2], limits[3]), (0, 255, 0), 3)
                         else:
                             print(f"🐑 Unknown sheep class for track {track_id}")

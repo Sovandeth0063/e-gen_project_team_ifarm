@@ -1,110 +1,38 @@
-# Sheep Classification IoT System
+# E-Gen Sheep Classification System Documentation
 
-A computer vision system for detecting and classifying sheep by size (big/small) using YOLO + MobileNetV2.
+This directory contains technical guides and architectural specifications for the Sheep Classification and Sorting IoT system.
 
-## 📁 Project Structure
+## 📄 Available Documents
 
-```
+1. **[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md)**: Details the 5-layer IoT architecture, network communication protocol specs (MQTT topics and payloads), database models, and the edge machine learning model pipeline.
+2. **[toysheep.md](toysheep.md)**: Hardware shopping lists, 3D structure/walkway fabrication guide, wiring diagrams, Raspberry Pi operating system setups, and sg90 servo calibration instructions.
+3. **[PROTOTYPE_ARCHITECTURE.md](PROTOTYPE_ARCHITECTURE.md)**: Beginner-friendly overview of how the system interacts with toy sheep to sort them by color or size, along with simple checklists.
+
+---
+
+## 📁 Updated Project Structure
+
+If you are looking for the main system runtime and code scripts, please refer to the root folders:
+
+```text
 E-gen/
 │
-├── src/                          # 🎯 MAIN SYSTEM CODE
-│   ├── classify_sheep_ml.py      # ✅ Main system (uses trained ML classifier)
-│   ├── classify_sheep_extended_v2.py  # Alternative (area-based classification)
-│   └── sort.py                   # SORT tracker algorithm
+├── src/                            # MAIN RUNTIME SYSTEM
+│   ├── sheep_sorter_complete.py    # Main program (PC Simulation & Pi Hardware modes)
+│   ├── sort.py                     # SORT Multi-Object Tracker engine
+│   └── view_sheep_db.py            # SQLite database CLI viewer dashboard
 │
-├── Models/                       # 🧠 TRAINED MODELS
-│   ├── yolo11m.pt               # YOLO detection model
-│   ├── sheep_classifier.tflite  # MobileNetV2 size classifier
-│   └── sheep_classifier.keras/  # Keras model format
+├── ifarm/                          # EDGE HARDWARE DEPLOYMENT
+│   ├── sheep_sheep.py              # Edge optimized program (supports ONNX Runtime & PyTorch)
+│   ├── sort.py                     # SORT Tracker engine
+│   ├── best.pt                     # YOLOv8 PyTorch weight model
+│   └── best.onnx                   # YOLOv8 ONNX optimized model
 │
-├── assets/                       # 📦 ASSETS
-│   ├── videos/                  # Test videos (sheep.MP4, sheep2.MP4, etc.)
-│   ├── masks/                   # ROI masks (Mask1-4.png)
-│   ├── datasets/                # Training datasets
-│   │   ├── Areial_sheep/
-│   │   ├── Goat&Sheep-FaceDetection/
-│   │   ├── Sheep Breeds Dataset/
-│   │   └── standard_data/
-│   └── images/                  # Test images
+├── Toy_Sheep_training/             # TRAINING PIPELINE
+│   ├── training/                   # Datasets, collection and training scripts
+│   └── README.md                   # Detailed training setup guide
 │
-├── training/                     # 🏋️ TRAINING SCRIPTS (placeholder)
-│
-├── method2/                      # 📚 REFERENCE IMPLEMENTATION
-│   ├── training/                # Model training scripts
-│   │   ├── train_classifier.py  # Train MobileNetV2 classifier
-│   │   ├── train_object_detector.py
-│   │   └── quantize_models.py
-│   ├── models/                  # Trained models from method2
-│   └── dataset_preparation/     # Data preparation scripts
-│
-├── utils/                        # 🔧 UTILITY SCRIPTS
-│   └── convertion.py            # XML to YOLO format converter
-│
-├── tests/                        # 🧪 TEST SCRIPTS
-│   └── Test.py                  # Single image testing
-│
-├── docs/                         # 📖 DOCUMENTATION
-│   └── SYSTEM_ARCHITECTURE.md   # System architecture diagram
-│
-├── archive/                      # 🗄️ OLD/DEPRECATED FILES
-│   ├── classify_sheep.py        # Original version
-│   ├── classify_sheep_extended.py
-│   └── main.py
-│
-└── env/                          # Python virtual environment
+└── docs/                           # TECHNICAL DOCUMENTATION (This Folder)
 ```
 
-## 🚀 Quick Start
-
-### 1. Activate Environment
-
-```bash
-.\env\Scripts\Activate.ps1
-```
-
-### 2. Run Main System (Recommended)
-
-```bash
-cd src
-python classify_sheep_ml.py
-```
-
-### 3. Controls
-
-- `q` - Quit
-- `1` - Freeze/unfreeze frame
-
-## 🐑 Classification Methods
-
-| File                            | Method                      | Accuracy  |
-| ------------------------------- | --------------------------- | --------- |
-| `classify_sheep_ml.py`          | MobileNetV2 (trained model) | ✅ High   |
-| `classify_sheep_extended_v2.py` | Bounding box area           | ⚠️ Medium |
-
-## 📊 System Architecture
-
-See [docs/SYSTEM_ARCHITECTURE.md](docs/SYSTEM_ARCHITECTURE.md) for detailed architecture diagrams.
-
-## 🔧 Configuration
-
-Edit the configuration section in `src/classify_sheep_ml.py`:
-
-```python
-# Model paths
-YOLO_MODEL_PATH = "../Models/yolo11m.pt"
-CLASSIFIER_MODEL_PATH = "../Models/sheep_classifier.tflite"
-
-# Video source
-VIDEO_PATH = "../assets/videos/sheep4.MOV"
-MASK_PATH = "../assets/masks/Mask4.png"
-
-# Thresholds
-CONFIDENCE_THRESHOLD = 0.5
-```
-
-## 🎯 For IoT Deployment
-
-1. Use quantized model: `sheep_classifier_quant.tflite`
-2. Use smaller YOLO: `yolo11n.pt`
-3. Export to TFLite format
-4. See `docs/SYSTEM_ARCHITECTURE.md` for hardware recommendations
+For full setup, installation, and deployment instructions, please refer to the primary **[README.md](../README.md)** file in the root directory.

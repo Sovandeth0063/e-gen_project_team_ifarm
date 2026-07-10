@@ -1,9 +1,57 @@
+
+import sqlite3
+import time
+# Sticky door status variables
+big_door_status = "closed"
+small_door_status = "closed"
+big_door_timer = 0
+small_door_timer = 0
+DOOR_OPEN_FRAMES = 30  # Number of frames to show 'open' before reverting to 'closed'
+
+# SQLite setup
+DB_PATH = "sheep_events.db"
+conn = sqlite3.connect(DB_PATH)
+cursor = conn.cursor()
+cursor.execute('''
+    CREATE TABLE IF NOT EXISTS sheep_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        sheep_class TEXT,
+        door_status TEXT,
+        timestamp TEXT
+    )
+''')
+conn.commit()
 import numpy as np
 from ultralytics import YOLO
 import cv2
 import cvzone
 import math
 from sort import Sort
+
+# SQLite setup (move to top so cursor is defined)
+import sqlite3
+import time
+DB_PATH = "sheep_events.db"
+conn = sqlite3.connect(DB_PATH)
+cursor = conn.cursor()
+cursor.execute('''
+    CREATE TABLE IF NOT EXISTS sheep_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        sheep_class TEXT,
+        door_status TEXT,
+        timestamp TEXT
+    )
+''')
+cursor.execute('''
+    CREATE TABLE IF NOT EXISTS sheep_summary (
+        sheep_class TEXT PRIMARY KEY,
+        count INTEGER
+    )
+''')
+conn.commit()
+for sheep_class in ["big", "small"]:
+    cursor.execute("INSERT OR IGNORE INTO sheep_summary (sheep_class, count) VALUES (?, 0)", (sheep_class,))
+conn.commit()
 
 
 # a function that gets two points and returns the line equation
@@ -46,7 +94,7 @@ classNames = [
             ]
 
 # Load mask image
-mask = cv2.imread("Masks/Mask4.png")
+mask = cv2.imread("masks/Mask4.png")
 mask_height, mask_width, _ = mask.shape
 
 
@@ -68,8 +116,16 @@ totalSmallSheep =[]
 # This value will likely need tuning based on observation.
 BIG_SHEEP_CLASSIFICATION_THRESHOLD = 15000  # Example value, requires tuning
 
+
 freeze_frame = False
 img_frozen = None
+
+# Sticky door status variables
+big_door_status = "closed"
+small_door_status = "closed"
+big_door_timer = 0
+small_door_timer = 0
+DOOR_OPEN_FRAMES = 30  # Number of frames to show 'open' before reverting to 'closed'
 
 # Calculate line equation coefficients
 A, B, C = line_equation((limits[0], limits[1]), (limits[2], limits[3]))
@@ -136,40 +192,73 @@ while True:
         else:
             # Check if the sheep crossed the line and was not already counted
             if sheep_data[id]['previous_side'] * current_side < 0 and not sheep_data[id]['counted']:
-                # New classification features:
                 bbox_height = h
                 bbox_area = w * h
                 image_total_area = mask_width * mask_height
-                # Avoid division by zero if image_total_area is 0 (shouldn't happen with valid masks)
                 normalized_area = (bbox_area / image_total_area) if image_total_area > 0 else 0
-
-                # Combine features for a classification score.
-                # The weights (1, 1, 100000) are arbitrary and need tuning.
-                # Multiplying normalized_area to bring it into a similar scale as pixel values.
                 classification_score = (1 * bbox_height) + (1 * bbox_area) + (100000 * normalized_area)
 
+                event_time = time.strftime('%Y-%m-%d %H:%M:%S')
                 if currentClass == "sheep": # Ensure we are counting sheep
                     if classification_score > BIG_SHEEP_CLASSIFICATION_THRESHOLD:
                         if id not in totalBigSheep:
                             totalBigSheep.append(id)
                             sheep_data[id]['counted'] = True
                             cv2.line(img, (limits[0], limits[1]), (limits[2], limits[3]), (0, 255, 0), 5)
+                            big_door_status = "open"
+                            big_door_timer = DOOR_OPEN_FRAMES
+                            # Log event to DB
+                            cursor.execute("INSERT INTO sheep_events (sheep_class, door_status, timestamp) VALUES (?, ?, ?)",
+                                           ("big", big_door_status, event_time))
+                            # Update summary count
+                            cursor.execute("UPDATE sheep_summary SET count = count + 1 WHERE sheep_class = ?", ("big",))
+                            conn.commit()
                     else:
                         if id not in totalSmallSheep:
                             totalSmallSheep.append(id)
                             sheep_data[id]['counted'] = True
                             cv2.line(img, (limits[0], limits[1]), (limits[2], limits[3]), (0, 255, 0), 5)
+                            small_door_status = "open"
+                            small_door_timer = DOOR_OPEN_FRAMES
+                            # Log event to DB
+                            cursor.execute("INSERT INTO sheep_events (sheep_class, door_status, timestamp) VALUES (?, ?, ?)",
+                                           ("small", small_door_status, event_time))
+                            # Update summary count
+                            cursor.execute("UPDATE sheep_summary SET count = count + 1 WHERE sheep_class = ?", ("small",))
+                            conn.commit()
             sheep_data[id]['previous_side'] = current_side # Update previous side for next frame
+        # Close DB connection on exit
+        if key == ord('q'):
+            conn.close()
     
+    # Update door timers and status
+    if big_door_timer > 0:
+        big_door_timer -= 1
+        if big_door_timer == 0:
+            big_door_status = "closed"
+    if small_door_timer > 0:
+        small_door_timer -= 1
+        if small_door_timer == 0:
+            small_door_status = "closed"
+
+
+    # Query summary counts from DB
+    cursor.execute("SELECT sheep_class, count FROM sheep_summary")
+    summary_counts = dict(cursor.fetchall())
+    big_count = summary_counts.get("big", 0)
+    small_count = summary_counts.get("small", 0)
+
     # display the number of big and small sheeps
-    cv2.putText(img, f"Big Sheep: {len(totalBigSheep)}", (50, 50), cv2.FONT_HERSHEY_PLAIN, 3, (255, 255, 255), 3)
-    cv2.putText(img, f"Small Sheep: {len(totalSmallSheep)}", (50, 100), cv2.FONT_HERSHEY_PLAIN, 3, (255, 255, 255), 3)
-    print(f"Total Big Sheep: {len(totalBigSheep)}, Total Small Sheep: {len(totalSmallSheep)}")
+    cv2.putText(img, f"Big Sheep: {big_count}", (50, 50), cv2.FONT_HERSHEY_PLAIN, 3, (255, 255, 255), 3)
+    cv2.putText(img, f"Small Sheep: {small_count}", (50, 100), cv2.FONT_HERSHEY_PLAIN, 3, (255, 255, 255), 3)
+    # Sticky door status display
+    cv2.putText(img, f"Big door {big_door_status}", (50, 150), cv2.FONT_HERSHEY_PLAIN, 3, (0, 255, 0), 3)
+    cv2.putText(img, f"Small door {small_door_status}", (50, 200), cv2.FONT_HERSHEY_PLAIN, 3, (0, 255, 0), 3)
+    print(f"Total Big Sheep: {big_count}, Total Small Sheep: {small_count}")
 
     cv2.imshow("Image", img)
 
     key = cv2.waitKey(1) & 0xFF
-
 
     # key listeners
     if key == ord('q'):# quit

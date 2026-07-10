@@ -45,7 +45,7 @@ classNames = [
             ]
 
 # Load mask image
-mask = cv2.imread("Masks/Mask4.png")
+mask = cv2.imread("Mask4.png")
 mask_height, mask_width, _ = mask.shape
 
 
